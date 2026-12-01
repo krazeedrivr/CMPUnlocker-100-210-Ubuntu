@@ -13,7 +13,7 @@ the proprietary kernel module:
 Brazzo's tensor unlock targets the proprietary driver: his tested path installs
 stock apt/dkms proprietary drivers, and NVIDIA notes Volta is not supported by
 the open kernel-module flavor (Brazzo upstream docs: DEBIAN13-TENSOR-ONESHOT.md). R580 is pinned because it is
-the branch that works on GV100 — R610 does not support GV100. Verified working on Ubuntu 26.04
+the branch that works on GV100. Verified working on Ubuntu 26.04
 (kernel 7.0) with a GV100 CMP combo (GTX 1050 Ti + 2× CMP 100-210).
 
 > **Target platform:** Ubuntu 26.04 **workstations** (desktops) — *not* headless
