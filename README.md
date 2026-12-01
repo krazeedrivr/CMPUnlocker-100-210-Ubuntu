@@ -39,14 +39,17 @@ Clone this repo and run the installer from it:
 ```bash
 sudo ./install.sh                    # R580 proprietary driver + tensor unlock, services enabled at boot
 sudo ./install.sh --pcie-gen2        # also install the volatile Gen2 retrain helper
+sudo ./install.sh --pcie-gen2 --monitoring          # + gpumon/cmp100-nvml-clock telemetry, hbm-877 boot unit (stays disabled)
+sudo ./install.sh --pcie-gen2 --monitoring --hbm877 # + enable the HBM 877 MHz profile at boot (needs the UUID allow-list, see HBM-877 below)
 sudo ./install.sh --manual-only      # install everything but don't enable boot services
+sudo ./install.sh --debug-holders    # opt in: boot-window fd-holder debug sampler (off by default since V1.1)
 ```
 
 Environment override: `CMP100_FW_SHA_STRICT=1` (known-good firmware SHAs become fail-closed).
 
 ## What it folds together
 
-- Brazzo's `install.sh` flow (tensor unlock core) from [Brazzo978/CmpUnlocker-100-210](https://github.com/Brazzo978/CmpUnlocker-100-210), downloaded at install time
+- Brazzo's `install.sh` flow (tensor unlock core) from [Brazzo978/CmpUnlocker-100-210](https://github.com/Brazzo978/CmpUnlocker-100-210), downloaded at install time — pinned to a commit (`BRAZZO_PIN` in `install.sh`, sha256-verified) because the deploy-time patches are format-sensitive; bumping the pin is a deliberate, re-validated change
 - Haru-neo's Ubuntu patches ([gist](https://gist.github.com/Haru-neo/88b7fba15acdd725a6c8c110a6f17ad8)): decompress zstd-compressed NVIDIA firmware, `cmp100-firmware-prepare` boot service + known-good firmware SHA gate, `modprobe --config /dev/null nouveau`, and `setpci COMMAND=0x06:0x06` after every PCI unbind (busybox devmem needs memory-space BAR access)
 - the PCIe Gen2 retrain stage from Brazzo's `install-pcie-guest.sh`
 
@@ -74,9 +77,14 @@ Safe to re-run at any time. Every stage checks current state and only acts when 
 - driver stage is a no-op if the loaded proprietary driver already matches the pinned build (an *open* module of the same version triggers a reinstall — Brazzo's unlock requires proprietary); it converges (reinstalls) if the same branch is on a different build, and removes other branches' apt packages before installing
 - stock firmware snapshot drift-checks against live firmware; on change (e.g. driver upgrade) refreshes stock + payloads so the unlocker stays consistent
 
-## HBM-877 status (R580)
+## HBM-877 (R580)
 
-The installer deploys the hbm-877 boot unit but leaves it *disabled*: under driver 580.178.04 the NVML VF-offset write does not persist on these CMPs (live readback after applying offset 138 shows offset=0, memory clock stays at stock 810 MHz), so Brazzo's verification fails every boot even with the tested-platform gate lifted (`--allow-untested`). The wrapper's fail-safe reset keeps the cards clean; re-enable `cmp100-hbm-877.service` when HBM support is revisited.
+The installer deploys the hbm-877 boot unit (via `--monitoring`) but leaves it *disabled* until you opt in with `--hbm877`, because offset persistence is **card-dependent**:
+
+- **Validated machine (Dec 1, 2026, driver 580.178.04, VBIOS 88.00.9D.00.00):** the NVML offset **does persist** — offset +138 → 877 MHz verified at boot by the unit's own readback and independently via `nvidia-smi` + telemetry, on both cards. Enabled with `--hbm877`.
+- **An earlier test card pair under the same driver:** the offset write did not persist (readback offset=0, memory stuck at stock 810 MHz), so the unit's verification failed every boot even with the tested-platform gate lifted (`--allow-untested`).
+
+`--hbm877` therefore requires an explicit GPU UUID allow-list (`CMP100_HBM_UUIDS` in `/etc/default/cmp100-hbm-877`) and refuses to enable boot overclocking without one. The wrapper's fail-safe reset keeps the cards clean if verification fails on a given machine, so enabling it where it doesn't persist is harmless but pointless. Expect a logged warning: the tested platform is driver 550.163.01; the wrapper runs `--allow-untested` for the R580 + same-VBIOS combination.
 
 ## Verified (GV100 CMP target, Ubuntu 26.04 kernel 7.0.0-44, R580 580.178.04)
 
@@ -87,6 +95,8 @@ Validated on the author's desktop workstation:
 - multiple idempotent installer runs (re-runs exit 0; deployed scripts byte-stable across runs)
 
 **V1 locked read-only** as of Nov 30, 2026: deployed artifact hashes and service states are recorded in `docs/V1-LOCK.md`. No further changes without a new version.
+
+**V1.1 (Dec 1, 2026):** `--hbm877` boot-enable flag (UUID allow-list required), `--debug-holders` opt-in (sampler no longer installed unconditionally), upstream tarball pinned to commit `627cdfa9` + sha256, fail-closed drift guards on the monitoring rust patches, driver download via `curl --retry`. HBM-877 confirmed persistent on the validated machine — see its section and the V1-LOCK addendum.
 
 ## Credits
 

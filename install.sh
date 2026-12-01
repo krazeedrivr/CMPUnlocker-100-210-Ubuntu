@@ -29,19 +29,29 @@
 # Usage (root):
 #   sudo ./install.sh                     # R580 proprietary driver + tensor unlock, services enabled at boot
 #   sudo ./install.sh --pcie-gen2         # also install the volatile Gen2 retrain helper
+#   sudo ./install.sh --pcie-gen2 --monitoring          # + gpumon/cmp100-nvml-clock telemetry, hbm-877 boot unit (stays disabled)
+#   sudo ./install.sh --pcie-gen2 --monitoring --hbm877 # + enable the HBM 877 MHz profile at boot (explicit UUID allow-list required)
 #   sudo ./install.sh --manual-only       # install everything but don't enable boot services
-# Environment override: CMP100_FW_SHA_STRICT=1 (make known-good firmware SHAs fail instead of warn)
+#   sudo ./install.sh --debug-holders     # opt in: boot-window fd-holder sampler (debug builds only; off by default)
+# Environment overrides: CMP100_FW_SHA_STRICT=1 (make known-good firmware SHAs fail instead of warn)
 # =============================================================================
 
 set -Eeuo pipefail
 
 # ------------------------------------------------------------------ config --
 REPO_URL="https://github.com/Brazzo978/CmpUnlocker-100-210"
-TARBALL_URL="https://codeload.github.com/Brazzo978/CmpUnlocker-100-210/tar.gz/refs/heads/main"  # direct tarball host (github /archive URLs can serve HTML behind some proxies)
+# Upstream pinned to a commit (V1.1): the unlocker seds are format-sensitive, so main HEAD drift must be a
+# deliberate bump (re-verify patches, recompute checksum). NOTE: a commit-pinned codeload tarball is NOT
+# byte-identical to the refs/heads/main one — recompute TARBALL_SHA256 together with BRAZZO_PIN.
+BRAZZO_PIN="627cdfa967bf5b907a1919117f0061e0ebc9a144"   # upstream main @ 2026-09-25
+TARBALL_URL="https://codeload.github.com/Brazzo978/CmpUnlocker-100-210/tar.gz/${BRAZZO_PIN}"  # direct tarball host (github /archive URLs can serve HTML behind some proxies)
+TARBALL_SHA256="1687e60bd2533c5b611787c8e3490da41c6a97fd90cb2090a70407585f20c343"
 
 NV_TARGET=580            # 580 | 610 | auto (default: R580 — verified on Ubuntu 26.04 + GV100 CMP cards)
 USE_PCIE_GEN2=false
 USE_MONITORING=false
+USE_HBM877=false         # enable cmp100-hbm-877 at boot (requires --monitoring + UUID allow-list in /etc/default/cmp100-hbm-877)
+USE_DEBUG_HOLDERS=false  # opt in to the boot-window fd-holder debug sampler (was unconditional until V1.1)
 MANUAL_ONLY=false        # install everything, but do not enable boot services
 SRC_DIR=""               # local checkout; empty = fetch tarball from GitHub
 NV_RUN_URL=""            # empty = pinned .run URL for NV_TARGET; override with --nvidia-url= or CMP100_NV_RUN_URL
@@ -73,9 +83,11 @@ while [[ $# -gt 0 ]]; do
         --nvidia-url=*)     NV_RUN_URL="${1#*=}" ;;
         --pcie-gen2)        USE_PCIE_GEN2=true ;;
         --monitoring)       USE_MONITORING=true ;;
+        --hbm877)           USE_HBM877=true ;;
+        --debug-holders)    USE_DEBUG_HOLDERS=true ;;
         --manual-only)      MANUAL_ONLY=true ;;
         --src-dir=*)        SRC_DIR="${1#*=}" ;;
-        -h|--help)          sed -n '2,30p' "$0" | sed 's/^# \?//'; exit 0 ;;
+        -h|--help)          sed -n '2,36p' "$0" | sed 's/^# \?//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 1 ;;
     esac
     shift
@@ -132,6 +144,8 @@ fetch_source() {
         say "fetching source from $TARBALL_URL"
         local tarball="${TMP_WORK}/repo.tar.gz"
         curl -fL --retry 3 --connect-timeout 30 -o "$tarball" "$TARBALL_URL" || die "could not download repo (use --src-dir for offline installs)"
+        printf '%s  %s\n' "$TARBALL_SHA256" "$tarball" | sha256sum -c --status - \
+            || die "upstream tarball checksum mismatch for pinned commit ${BRAZZO_PIN} — upstream content changed under a pinned URL? If bumping the pin deliberately, recompute TARBALL_SHA256"
         mkdir -p "${TMP_WORK}/src"
         tar -xzf "$tarball" -C "${TMP_WORK}/src"
         SRC_ROOT="$(find "${TMP_WORK}/src" -maxdepth 1 -type d -name 'CmpUnlocker-100-210-*' | head -n1)"
@@ -279,7 +293,7 @@ driver_stage() {
     fi
 
     say "downloading driver: ${run_url}"
-    wget -q "${run_url}" -O "$run_file" || die "driver .run download failed (offline? use --nvidia-url= or pre-stage the file)"
+    curl -fL --retry 3 --connect-timeout 30 -o "$run_file" "${run_url}" || die "driver .run download failed (offline? use --nvidia-url= or pre-stage the file)"
     chmod +x "$run_file"
 
     say "verifying archive integrity (.run --check)"
@@ -698,6 +712,13 @@ install_monitoring() {
     # Brazzo also hard-checks the HBM field's nvmlReturn against OK; NOT_SUPPORTED there aborts telemetry too — tolerate it.
     sed -i 's|if f\.nvmlReturn!=OK{return Err(format!("HBM temperature field: {} ({})",es(f.nvmlReturn),f.nvmlReturn))}|if f.nvmlReturn!=OK\&\&f.nvmlReturn!=NOT_SUPPORTED{return Err(format!("HBM temperature field: {} ({})",es(f.nvmlReturn),f.nvmlReturn))}|' "${SRC_ROOT}/tools/cmp100-nvml-clock-v2.rs"
     sed -i 's|get!(nvmlDeviceGetTemperatureThreshold(d,MEM_MAX_THRESHOLD,&mut hm),"read HBM maximum temperature");|{let r=unsafe{nvmlDeviceGetTemperatureThreshold(d,MEM_MAX_THRESHOLD,\&mut hm)};if r!=OK\&\&r!=NOT_SUPPORTED{hm=0}};|; s|get!(nvmlDeviceGetTemperatureThreshold(d,3,&mut tmax),"read GPU maximum temperature");|{let r=unsafe{nvmlDeviceGetTemperatureThreshold(d,3,\&mut tmax)};if r!=OK\&\&r!=NOT_SUPPORTED{tmax=0}};|' "${SRC_ROOT}/tools/cmp100-nvml-clock-v2.rs"
+    # Drift guards: a silently-missed sed above would build a strict binary that aborts telemetry on cards
+    # answering 'Not Supported' for HBM thresholds. Fail loudly instead (same pattern as apply_ubuntu_patches).
+    local rs="${SRC_ROOT}/tools/cmp100-nvml-clock-v2.rs"
+    grep -q 'if !e.contains("Not Supported")' "$rs" || die "upstream rust drift: 'Not Supported' tolerance sed no longer matches cmp100-nvml-clock-v2.rs — update the monitoring patches"
+    grep -q 'f.nvmlReturn!=OK&&f.nvmlReturn!=NOT_SUPPORTED' "$rs" || die "upstream rust drift: HBM temperature-field tolerance sed no longer matches cmp100-nvml-clock-v2.rs — update the monitoring patches"
+    grep -q 'if r!=OK&&r!=NOT_SUPPORTED{hm=0}' "$rs" || die "upstream rust drift: HBM threshold tolerance sed no longer matches cmp100-nvml-clock-v2.rs — update the monitoring patches"
+    grep -q 'if r!=OK&&r!=NOT_SUPPORTED{tmax=0}' "$rs" || die "upstream rust drift: GPU threshold tolerance sed no longer matches cmp100-nvml-clock-v2.rs — update the monitoring patches"
     rustc --edition=2021 -O "${SRC_ROOT}/tools/cmp100-nvml-clock-v2.rs" \
         -o "${TMP_WORK}/cmp100-nvml-clock" -l nvidia-ml || die "rust build of cmp100-nvml-clock failed (need libnvidia-ml.so — driver compute utils?)"
     # gcc >= 15 (Ubuntu 26.04) marks fgets() with __warn_unused_result; Brazzo's (void) cast doesn't suppress it under -Werror.
@@ -740,11 +761,16 @@ write_fbdev_option() {
 }
 
 enable_services() {
-    local u
+    local u extra=""
     for u in cmp100-firmware-prepare cmp100-tensor-unlock; do systemctl enable "$u.service"; done
-    if $USE_PCIE_GEN2; then systemctl enable cmp100-pcie-gen2.service; fi
-    local extra=""
-    if $USE_PCIE_GEN2; then extra=" + cmp100-pcie-gen2"; fi
+    if $USE_PCIE_GEN2; then systemctl enable cmp100-pcie-gen2.service; extra=" + cmp100-pcie-gen2"; fi
+    if $USE_HBM877; then
+        $USE_MONITORING || die "--hbm877 requires --monitoring: the clock tool and cmp100-hbm-877 unit come from that stage"
+        grep -Eq '^CMP100_HBM_UUIDS="GPU-[0-9a-f-]' /etc/default/cmp100-hbm-877 2>/dev/null \
+            || die "--hbm877 refuses to enable a boot overclock without an explicit allow-list: set CMP100_HBM_UUIDS=\"GPU-... GPU-...\" in /etc/default/cmp100-hbm-877 (nvidia-smi --query-gpu=gpu_uuid --format=csv,noheader) and re-run"
+        systemctl enable cmp100-hbm-877.service
+        extra="$extra + cmp100-hbm-877"
+    fi
     say "enabled at boot: cmp100-firmware-prepare + cmp100-tensor-unlock${extra}"
 }
 
@@ -760,7 +786,7 @@ decompress_firmware        # zstd → .bin + known-good SHA gate (must run after
 install_tensor_unlocker
 if $USE_PCIE_GEN2; then install_pcie_helper; fi
 if $USE_MONITORING; then install_monitoring; fi
-install_debug_holders   # debug: boot-window fd-holder timeline (disable later with systemctl disable)
+if $USE_DEBUG_HOLDERS; then install_debug_holders; else say "debug holder sampler skipped (opt in with --debug-holders)"; fi
 
 systemctl daemon-reload
 if $MANUAL_ONLY; then

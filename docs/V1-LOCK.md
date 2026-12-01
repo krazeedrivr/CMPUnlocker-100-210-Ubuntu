@@ -28,3 +28,11 @@ the pinned `.run` (`-M proprietary --disable-nouveau`).
 - Cold power-on boot: tensor-unlock "unlock and NVIDIA handoff PASS" (~5 s), pcie-gen2 Gen2 retrain PASS, login screen appeared with zero greeter failures — no manual intervention
 - Warm reboot from the desktop: same chain PASS; pcie-gen2's KMS/DRM restore (`modprobe nvidia_modeset` + `nvidia_drm`) ran automatically in its cleanup before GDM started, so `/dev/dri` cards existed when the greeter came up — first warm-reboot success of that patch
 - Multiple idempotent installer runs: full-flag re-runs exit 0, deployed scripts byte-stable across runs
+
+## Addendum — V1.1 (Dec 1, 2026)
+
+The V1 record above stays as the historical lock. Post-lock changes, all on the repo side unless noted:
+
+- **`cmp100-hbm-877.service` is now ENABLED on the validated machine** (Dec 1, 2026, outside the V1 lock): the NVML offset **does persist** under 580.178.04 on this card pair — offset +138 → 877 MHz verified at boot by the unit's own readback and independently via `nvidia-smi` + `cmp100-nvml-clock telemetry`, both cards. The earlier "not persisting" observation is retained as a card-dependent failure mode (see README HBM-877 section), not a general R580 limitation.
+- Installer (V1.1): `--hbm877` boot-enable flag (refuses without the `CMP100_HBM_UUIDS` allow-list), `--debug-holders` opt-in (fd-holder sampler no longer installed/enabled unconditionally), upstream tarball pinned to commit `627cdfa9` with sha256 gate, fail-closed drift guards on the monitoring rust source patches, driver `.run` download via `curl -fL --retry 3` (was `wget -q`).
+- `--nvidia-url=` / `CMP100_NV_RUN_URL` remain implemented but **untested** — not documented as supported.
