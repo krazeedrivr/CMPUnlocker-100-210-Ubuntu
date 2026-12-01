@@ -74,17 +74,6 @@ Safe to re-run at any time. Every stage checks current state and only acts when 
 - driver stage is a no-op if the loaded proprietary driver already matches the pinned build (an *open* module of the same version triggers a reinstall — Brazzo's unlock requires proprietary); it converges (reinstalls) if the same branch is on a different build, and removes other branches' apt packages before installing
 - stock firmware snapshot drift-checks against live firmware; on change (e.g. driver upgrade) refreshes stock + payloads so the unlocker stays consistent
 
-## Boot-chain fixes (Ubuntu desktop)
-
-The upstream flow assumes a headless box with an apt-installed driver. On a desktop Ubuntu 26.04 machine with our `.run`-installed driver, the boot chain (tensor-unlock → pcie-gen2 → hbm-877) needed these additional patches, all applied idempotently by `apply_ubuntu_patches()` / installer stages:
-
-- **Retry loops on module unload**: udev opens freshly created GPU device nodes right after module load and transient fds outlast a one-shot `modprobe -r`. tensor-unlock retries ~20s (40 × 0.5s); pcie-gen2 retries ~90s (90 × 1s).
-- **`rmmod` instead of `modprobe -r` in both module loops**: plain `modprobe -r nvidia_uvm` cascates through kernel deps — tensor-unlock leaves only core+uvm loaded, so unloading uvm dragged the orphaned core nvidia module down with it and `/sys/bus/pci/drivers/nvidia` disappeared before pcie's sysfs unbind could run. Ubuntu 26.04's kmod (34.x) has no `--no-deps` flag ("unrecognized option" on every attempt), so the loops use `rmmod`: kernel-level single-module removal with no dep cascade (verified empirically: core survives, module frees cleanly).
-- **Driver-load wait before muting**: pcie-gen2 polls up to 90s for `/sys/bus/pci/drivers/nvidia` after tensor-unlock's module cycle (persistenced reloads it ~12–30s later).
-- **GPU client holders stopped/restarted around both units** (`ExecStartPre` / `ExecStop`): systemd-logind, gdm3 and plymouthd all hold nvidia device nodes; stopping persistenced releases the NVML refs so modules can unload.
-- **KMS/DRM restore in pcie-gen2's cleanup**: tensor-unlock's module handoff reloads only `nvidia_uvm`, leaving `nvidia_drm` + `nvidia_modeset` unloaded — no `/dev/dri` cards, so GDM crash-looped "No GPUs found". The pcie unit re-probes both modules after its module-reload loop and before it restores the GPU client services, so the login screen appears without manual intervention.
-- **GPU client services re-stopped on every unload attempt** (boot race): at boot, gpu-manager/udev restarts `nvidia-persistenced` during the retry window and it pins `nvidia_modeset` past the whole budget — a single stop before the loop is not enough. Both module-unload loops now stop persistenced/powerd/gpu-manager on every attempt, so a mid-window restart cannot pin the module long enough to exhaust retries.
-
 ## HBM-877 status (R580)
 
 The installer deploys the hbm-877 boot unit but leaves it *disabled*: under driver 580.178.04 the NVML VF-offset write does not persist on these CMPs (live readback after applying offset 138 shows offset=0, memory clock stays at stock 810 MHz), so Brazzo's verification fails every boot even with the tested-platform gate lifted (`--allow-untested`). The wrapper's fail-safe reset keeps the cards clean; re-enable `cmp100-hbm-877.service` when HBM support is revisited.
