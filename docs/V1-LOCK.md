@@ -36,3 +36,12 @@ The V1 record above stays as the historical lock. Post-lock changes, all on the 
 - **`cmp100-hbm-877.service` is now ENABLED on the validated machine** (Dec 1, 2026, outside the V1 lock): the NVML offset **does persist** under 580.178.04 on this card pair — offset +138 → 877 MHz verified at boot by the unit's own readback and independently via `nvidia-smi` + `cmp100-nvml-clock telemetry`, both cards. The earlier "not persisting" observation is retained as a card-dependent failure mode (see README HBM-877 section), not a general R580 limitation.
 - Installer (V1.1): `--hbm877` boot-enable flag (refuses without the `CMP100_HBM_UUIDS` allow-list), `--debug-holders` opt-in (fd-holder sampler no longer installed/enabled unconditionally), upstream tarball pinned to commit `627cdfa9` with sha256 gate, fail-closed drift guards on the monitoring rust source patches, driver `.run` download via `curl -fL --retry 3` (was `wget -q`).
 - `--nvidia-url=` / `CMP100_NV_RUN_URL` remain implemented but **untested** — not documented as supported.
+
+## Addendum — V1.2 (Dec 1, 2026)
+
+Boot race #3 fix (observed failed boot 2026-12-01 22:39Z, tensor rc=1 `cannot unload nvidia_modeset after retries`): the vendor's per-module one-shot `/proc/modules` guard missed `nvidia_drm` loading ~1s after the tensor unit began its module cycle (kernel log: GPU 01 `[drm] Loading driver` at 16:39:29 local, unit retry window 16:39:28–16:39:50), so the dependent module was never removed and `rmmod nvidia_modeset` stayed EBUSY for the whole budget. fd-holder sampling clean (`(none)`) — module dependency, not a process. The installer's tensor patch stage now replaces the guarded outer block with a chain retry (per attempt: co-stop GPU clients, then remove uvm/drm/modeset in dependency order; break when `/sys/module/nvidia_modeset` is gone). pcie-gen2's multi-line loop intentionally unchanged.
+
+- Post-patch tensor script hash updated: `f3ec34629d1359204594d55fad40974dda2a45ae8f1493ecefc4e0bf03fa52e0` (deployed on the validated machine).
+- pcie-gen2 patched output unchanged (`daf74d077efeae3340d5835385816772868fd23303f30d8f1be6819fe6ea4913` deployed).
+- Verified locally: full patch chain on Brazzo's pristine scripts is idempotent and byte-reproduces both deployed scripts; both pass `bash -n`.
+- Boot verification of the fix comes with the machine's next reboot.

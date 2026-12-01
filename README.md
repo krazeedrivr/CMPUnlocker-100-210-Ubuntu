@@ -98,6 +98,8 @@ Validated on the author's desktop workstation:
 
 **V1.1 (Dec 1, 2026):** `--hbm877` boot-enable flag (UUID allow-list required), `--debug-holders` opt-in (sampler no longer installed unconditionally), upstream tarball pinned to commit `627cdfa9` + sha256, fail-closed drift guards on the monitoring rust patches, driver download via `curl --retry`. HBM-877 confirmed persistent on the validated machine — see its section and the V1-LOCK addendum.
 
+**V1.2 (Dec 1, 2026):** third boot race fixed. The vendor's per-module **one-shot** `/proc/modules` guard can miss `nvidia_drm` when udev finishes loading it a beat after the unit starts cycling modules — the dependent module is then never removed and `rmmod nvidia_modeset` stays EBUSY for the whole budget (observed failed boot 22:39Z; fd-holder sampling was clean: a module dependency, not a process holding device nodes). The tensor module cycle is now a **chain retry**: each attempt stops GPU-client services, then removes `nvidia_uvm`/`nvidia_drm`/`nvidia_modeset` in dependency order before deciding whether `nvidia_modeset` is gone. pcie-gen2's multi-line loop is unchanged (it only runs after a clean tensor cycle). Deployed on the validated machine; boot verification comes with the next reboot.
+
 ## Credits
 
 - **Hermes** — this consolidated release: one-shot idempotent installer, quick-install bootstrap, and the Ubuntu 26.04 desktop boot-chain fixes above (tensor/logind/GDM module handoff)

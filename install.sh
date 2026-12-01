@@ -448,6 +448,46 @@ apply_ubuntu_patches() {  # $1 = script path (patched in place)
         sed -i 's@systemctl stop nvidia-persistenced nvidia-powerd gpu-manager >/dev/null 2>\&1 || true@systemctl stop nvidia-persistenced nvidia-powerd gpu-manager systemd-logind >/dev/null 2>\&1 || true@g' "$s"
     fi
 
+    # Boot race #3 (observed 2026-12-01 boot 22:39Z, FAIL rc=1): the retry loop above still sits inside the vendor's
+    # per-module ONE-SHOT guard (if grep -q "^${module} " /proc/modules). At boot udev finishes loading nvidia_drm
+    # ~1s after the tensor unit starts cycling modules: the check misses it, the dependent module is never removed,
+    # and nvidia_modeset's rmmod stays EBUSY for the whole budget — holder sampling clean (none): module dependency,
+    # not a process. Replace the guarded outer block (tensor form only) with a chain retry: every attempt removes
+    # uvm/drm/modeset in dependency order, then decides if modeset is gone. Multi-line block, so this runs through
+    # python3; no anchor match means the other script's form (pcie-gen2 multi-line loop, deliberately untouched —
+    # it only runs after a clean tensor cycle). Guarded by the inserted break line: re-runs are byte-idempotent.
+    if ! grep -qF '[[ -d /sys/module/nvidia_modeset ]] || break' "$s"; then
+        python3 - "$s" <<'PYEOF'
+import sys
+p = sys.argv[1]
+src = open(p).read()
+old = '''for module in nvidia_uvm nvidia_drm nvidia_modeset; do
+    if grep -q "^${module} " /proc/modules; then
+        for attempt in $(seq 1 40); do systemctl stop nvidia-persistenced nvidia-powerd gpu-manager systemd-logind >/dev/null 2>&1 || true; if rmmod "$module" 2>/dev/null; then break; fi; sleep 0.5; done; [[ -d /sys/module/$module ]] && die "cannot unload $module after retries; stop GPU clients first"
+    fi
+done'''
+new = '''# boot race (V1.2): modules-load may finish loading nvidia_drm a beat after this unit
+# starts — a one-shot /proc/modules check skips the dependent module and modeset can
+# never unload. Retry the whole chain each attempt; co-stop stays per-attempt.
+for attempt in $(seq 1 40); do
+    systemctl stop nvidia-persistenced nvidia-powerd gpu-manager systemd-logind >/dev/null 2>&1 || true
+    for module in nvidia_uvm nvidia_drm nvidia_modeset; do
+        grep -q "^${module} " /proc/modules && rmmod "$module" 2>/dev/null || true
+    done
+    [[ -d /sys/module/nvidia_modeset ]] || break
+    sleep 0.5
+done
+[[ -d /sys/module/nvidia_modeset ]] && die "cannot unload nvidia_modeset after retries; stop GPU clients first"'''
+n = src.count(old)
+if n == 0:
+    sys.exit(0)  # other script form (pcie-gen2 multi-line loop) — intentionally not touched
+assert n == 1, "ambiguous boot-race anchor: %d matches" % n
+open(p, "w").write(src.replace(old, new))
+PYEOF
+    fi
+    grep -qF '[[ -d /sys/module/nvidia_modeset ]] || break' "$s" || grep -q '^MUTATING=1$' "$s" || \
+        die "Ubuntu patch failed: no boot-race chain anchor in $s (repo drift?)"
+
     # KMS/DRM restore (pcie-gen2 only, observed 2026-12-01 boot b4): tensor-unlock unloads nvidia_uvm/nvidia_drm/
     # nvidia_modeset and reloads ONLY nvidia_uvm; pcie's cleanup() re-probes just the modules it found loaded at its
     # start, so the DRM/KMS layer never comes back — no /dev/dri/card* nodes and GDM greeter crash-loops with
