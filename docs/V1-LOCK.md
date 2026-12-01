@@ -10,12 +10,7 @@ Locked: **Mon Nov 30, 2026** — after final validation on cold power-on and war
 | Tensor unlock script (patched at deploy) | `31432cf73cae9da1ca0f5291bf4f075270401dd463d99e4526dae55b7f5402b8` | `/usr/local/sbin/cmp100-tensor-unlock` |
 | PCIe Gen2 script (patched at deploy) | `3eef2f6442ba4147d3fd0cdd47e39d47dee079ae9d7e433b71a78a01ba6610ed` | `/usr/local/sbin/cmp100-pcie-gen2` |
 
-Note: this repo's public `install.sh` differs from the locked copy only in
-`REPO_URL`/`TARBALL_URL` (it fetches *this* repo) and the tarball-layout handling
-in `fetch_source()`; deploy behavior is otherwise byte-identical. The vendor
-scripts under `vendor-Brazzo-CmpUnlocker-100-210/scripts/` are Brazzo's pristine
-upstream files — all Ubuntu patches are applied at deploy time by the installer,
-never stored in the repo.
+Note: this repo's public `install.sh` differs from the locked copy in source fetching (it downloads Brazzo's upstream repo tarball directly rather than shipping a vendored copy), the header comment block, and it drops the `clean_stale_cmp50hx()` stage; deploy behavior is otherwise byte-identical. The scripts fetched at deploy time are Brazzo's pristine upstream files — all Ubuntu patches are applied at deploy time by the installer, never stored in this repo.
 
 ## Locked service states
 

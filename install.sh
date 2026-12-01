@@ -2,13 +2,12 @@
 # =============================================================================
 # CmpUnlocker-100-210 — idempotent installer for Ubuntu 26.04 LTS
 # Target: GV100 CMP cards (PCI ID 10de:1d84) + NVIDIA *proprietary* kernel module,
-#         driver branch R580 or R610 from pinned NVIDIA .run files:
+#         R580 branch from a pinned NVIDIA .run file (R610 does not support GV100):
 #           R580 -> 580.178.04   https://us.download.nvidia.com/XFree86/Linux-x86_64/580.178.04/NVIDIA-Linux-x86_64-580.178.04.run
-#           R610 -> 610.57.04   https://us.download.nvidia.com/XFree86/Linux-x86_64/610.57.04/NVIDIA-Linux-x86_64-610.57.04.run
 #         (a single .run contains both module types; -M proprietary selects the proprietary one)
 #   Brazzo's tensor unlock targets the proprietary driver: his tested path installs
 #   stock apt/dkms proprietary drivers and warns "Volta is not supported by NVIDIA's
-#   open kernel-module flavor" (docs/DEBIAN13-TENSOR-ONESHOT.md).
+#   open kernel-module flavor" (Brazzo upstream docs: DEBIAN13-TENSOR-ONESHOT.md).
 #
 # This script folds together:
 #   - Brazzo978/CmpUnlocker-100-210 install.sh        (tensor unlock core)
@@ -24,28 +23,21 @@
 # only acts when needed; re-runs refresh firmware drift and rebuild payloads so
 # a driver/firmware package upgrade self-heals without manual steps.
 #
-# Quick install (Ubuntu 26.04 workstation) — fetches this repo's tarball and runs the full installer under sudo:
-#   curl -fsSL https://raw.githubusercontent.com/krazeedrivr/CMPUnlocker-100-210-Ubuntu/main/install.sh | sudo bash
-#   (append flags after 'sudo bash -s --', e.g. ... | sudo bash -s -- --pcie-gen2)
+# Quick install (Ubuntu 26.04 workstation) — downloads Brazzo's upstream repo tarball from GitHub and runs the full installer under sudo:
+#   curl -fsSL https://raw.githubusercontent.com/krazeedrivr/CMPUnlocker-100-210-Ubuntu/main/install.sh | sudo bash -s -- --pcie-gen2
 #
 # Usage (root):
-#   sudo ./install.sh                          # R580 proprietary driver + tensor unlock, services enabled at boot
-#   sudo ./install.sh --nvidia-version=610     # use the R610 branch instead (pinned build 610.57.04)
-#   sudo ./install.sh --nvidia-version=auto    # keep whatever NVIDIA driver is already loaded
-#   sudo ./install.sh --pcie-gen2              # also install the volatile Gen2 retrain helper
-#   sudo ./install.sh --monitoring             # also build/install gpumon + hbm-877 tools (needs rust)
-#   sudo ./install.sh --nvidia-url=URL         # download a different NVIDIA .run file instead of the pinned one
-#   sudo ./install.sh --src-dir=/path/to/checkout --manual-only   # offline source, no boot enablement
-#
-# Environment overrides: CMP100_NVIDIA_VERSION, CMP100_SRC_DIR, CMP100_NV_RUN_URL,
-#                        CMP100_FW_SHA_STRICT=1 (make known-good firmware SHAs fail instead of warn)
+#   sudo ./install.sh                     # R580 proprietary driver + tensor unlock, services enabled at boot
+#   sudo ./install.sh --pcie-gen2         # also install the volatile Gen2 retrain helper
+#   sudo ./install.sh --manual-only       # install everything but don't enable boot services
+# Environment override: CMP100_FW_SHA_STRICT=1 (make known-good firmware SHAs fail instead of warn)
 # =============================================================================
 
 set -Eeuo pipefail
 
 # ------------------------------------------------------------------ config --
-REPO_URL="https://github.com/krazeedrivr/CMPUnlocker-100-210-Ubuntu"
-TARBALL_URL="https://codeload.github.com/krazeedrivr/CMPUnlocker-100-210-Ubuntu/tar.gz/refs/heads/main"  # direct tarball host (github /archive URLs can serve HTML behind some proxies)
+REPO_URL="https://github.com/Brazzo978/CmpUnlocker-100-210"
+TARBALL_URL="https://codeload.github.com/Brazzo978/CmpUnlocker-100-210/tar.gz/refs/heads/main"  # direct tarball host (github /archive URLs can serve HTML behind some proxies)
 
 NV_TARGET=580            # 580 | 610 | auto (default: R580 — verified on Ubuntu 26.04 + GV100 CMP cards)
 USE_PCIE_GEN2=false
@@ -142,8 +134,8 @@ fetch_source() {
         curl -fL --retry 3 --connect-timeout 30 -o "$tarball" "$TARBALL_URL" || die "could not download repo (use --src-dir for offline installs)"
         mkdir -p "${TMP_WORK}/src"
         tar -xzf "$tarball" -C "${TMP_WORK}/src"
-        SRC_ROOT="$(find "${TMP_WORK}/src" -maxdepth 2 -type d -name 'vendor-Brazzo-CmpUnlocker-100-210' | head -n1)"
-        [[ -d "$SRC_ROOT/src" && -f "$SRC_ROOT/scripts/cmp100-tensor-unlock" ]] || die "repo tarball layout unexpected (vendor checkout missing)"
+        SRC_ROOT="$(find "${TMP_WORK}/src" -maxdepth 1 -type d -name 'CmpUnlocker-100-210-*' | head -n1)"
+        [[ -d "$SRC_ROOT/src" && -f "$SRC_ROOT/scripts/cmp100-tensor-unlock" ]] || die "repo tarball layout unexpected (Brazzo upstream checkout missing: src/ + scripts/cmp100-tensor-unlock)"
     fi
 }
 
@@ -734,16 +726,6 @@ EOF
     fi
 }
 
-# CMP 50HX-era modprobe leftovers: /etc/modprobe.d/cmp-unlock.conf + cmp50hx-unlock.conf carried over from old driver
-# generations (cloned OS drives) set 'options nvidia cmp50_rebar_size=8' — a param only the old TU102 open modules
-# define. On GV100 100-210 cards the stale option can change BAR sizing behavior, so remove both files on install.
-clean_stale_cmp50hx() {
-    local f
-    for f in /etc/modprobe.d/cmp-unlock.conf /etc/modprobe.d/cmp50hx-unlock.conf; do
-        if [[ -f $f ]]; then rm -f "$f"; say "removed stale modprobe config: $f (CMP 50HX-era leftovers)"; fi
-    done
-}
-
 # Brazzo's scripts assume headless boxes. On a desktop machine the kernel console (fbcon) binds to nvidia-drm's
 # framebuffer at boot and keeps nvidia_modeset busy through the module-cycling retry window — intermittent
 # "cannot unload nvidia_modeset after retries" on every other boot (V2 root cause, Nov 30: fb held 20s+ on failed
@@ -773,7 +755,6 @@ flock -n 9 || die "another install is already running (lock: /run/cmpunlocker-in
 say "CmpUnlocker-100-210 installer — Ubuntu 26.04, proprietary NVIDIA R${NV_TARGET}"
 fetch_source
 driver_stage               # installs the pinned .run; on fresh machines this also brings /lib/firmware/nvidia/gv100/*
-clean_stale_cmp50hx         # remove CMP 50HX-era modprobe leftovers (cmp50_rebar_size) before module options are read
 write_fbdev_option          # V2: nvidia_drm fbdev=0 — stop the kernel console racing our module cycle at boot
 decompress_firmware        # zstd → .bin + known-good SHA gate (must run after driver stage)
 install_tensor_unlocker
