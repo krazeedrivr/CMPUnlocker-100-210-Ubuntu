@@ -466,9 +466,16 @@ old = '''for module in nvidia_uvm nvidia_drm nvidia_modeset; do
         for attempt in $(seq 1 40); do systemctl stop nvidia-persistenced nvidia-powerd gpu-manager systemd-logind >/dev/null 2>&1 || true; if rmmod "$module" 2>/dev/null; then break; fi; sleep 0.5; done; [[ -d /sys/module/$module ]] && die "cannot unload $module after retries; stop GPU clients first"
     fi
 done'''
-new = '''# boot race (V1.2): modules-load may finish loading nvidia_drm a beat after this unit
-# starts — a one-shot /proc/modules check skips the dependent module and modeset can
-# never unload. Retry the whole chain each attempt; co-stop stays per-attempt.
+new = '''# boot race (V1.3): the boot-time modprobe chain (core -> modeset -> nvidia_drm
+# registering each GPU serially; a headless CMP keeps nvidia_drm 'in processing'
+# 20+ s) runs concurrently with this unit — rmmod is EBUSY for the whole window.
+# Wait for quiescence first (every nvidia*/nouveau* module Live or absent), then
+# retry the whole chain per attempt in dependency order; co-stop stays per-attempt.
+for _wait in $(seq 1 45); do
+    bad=$(awk '$1 ~ /^(nvidia|nouveau)/ && $0 !~ / Live/ {c++} END {print c+0}' /proc/modules)
+    [[ "$bad" -eq 0 ]] && break
+    sleep 2
+done
 for attempt in $(seq 1 40); do
     systemctl stop nvidia-persistenced nvidia-powerd gpu-manager systemd-logind >/dev/null 2>&1 || true
     for module in nvidia_uvm nvidia_drm nvidia_modeset; do
@@ -477,7 +484,10 @@ for attempt in $(seq 1 40); do
     [[ -d /sys/module/nvidia_modeset ]] || break
     sleep 0.5
 done
-[[ -d /sys/module/nvidia_modeset ]] && die "cannot unload nvidia_modeset after retries; stop GPU clients first"'''
+if [[ -d /sys/module/nvidia_modeset ]]; then
+    say "diag: $(awk '$1 ~ /^(nvidia|nouveau)/' /proc/modules | tr '\\n' ';')"
+    die "cannot unload nvidia_modeset after retries; stop GPU clients first"
+fi'''
 n = src.count(old)
 if n == 0:
     sys.exit(0)  # other script form (pcie-gen2 multi-line loop) — intentionally not touched
