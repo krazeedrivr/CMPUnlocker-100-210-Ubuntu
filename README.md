@@ -98,7 +98,7 @@ Validated on the author's desktop workstation:
 
 ## Credits
 
-- **Hermes** — this consolidated release: one-shot idempotent installer, quick-install bootstrap, and the Ubuntu 26.04 desktop boot-chain fixes above (tensor/logind/GDM module handoff)
+- **Hermes Agent - Qwen 3.8 Flash Next Coder** — this consolidated release: one-shot idempotent installer, quick-install bootstrap, and the Ubuntu 26.04 desktop boot-chain fixes above (tensor/logind/GDM module handoff)
 - **Brazzo** — upstream [CmpUnlocker-100-210](https://github.com/Brazzo978/CmpUnlocker-100-210): tensor unlock core, scripts, PCIe automation (GPL v2)
 - **Haru-neo** — Ubuntu patches for this card ([gist](https://gist.github.com/Haru-neo/88b7fba15acdd725a6c8c110a6f17ad8)): zstd firmware decompress, firmware-prepare boot service + SHA gate, nouveau modprobe fix
 - **xrip** — [cmp50hx-unlock](https://github.com/xrip/cmp50hx-unlock) (CMP 50HX, a different card generation): quick-install bootstrap pattern and BAR0 gate-poll Gen2 reference
