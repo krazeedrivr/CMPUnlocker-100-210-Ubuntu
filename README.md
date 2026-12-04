@@ -82,8 +82,7 @@ Safe to re-run at any time. Every stage checks current state and only acts when 
 The installer deploys the hbm-877 boot unit (via `--monitoring`) but leaves it *disabled* until you opt in with `--hbm877`, because offset persistence is **card-dependent**:
 
 - **Validated machine (Dec 1, 2026, driver 580.178.04, VBIOS 88.00.9D.00.00):** the NVML offset **does persist** — offset +138 → 877 MHz verified at boot by the unit's own readback and independently via `nvidia-smi` + telemetry, on both cards. Enabled with `--hbm877`.
-- **An earlier test card pair under the same driver:** the offset write did not persist (readback offset=0, memory stuck at stock 810 MHz), so the unit's verification failed every boot even with the tested-platform gate lifted (`--allow-untested`).
-
+  
 `--hbm877` therefore requires an explicit GPU UUID allow-list (`CMP100_HBM_UUIDS` in `/etc/default/cmp100-hbm-877`) and refuses to enable boot overclocking without one. The wrapper's fail-safe reset keeps the cards clean if verification fails on a given machine, so enabling it where it doesn't persist is harmless but pointless. Expect a logged warning: the tested platform is driver 550.163.01; the wrapper runs `--allow-untested` for the R580 + same-VBIOS combination.
 
 ## Verified (GV100 CMP target, Ubuntu 26.04 kernel 7.0.0-44, R580 580.178.04)
