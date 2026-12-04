@@ -99,6 +99,7 @@ Validated on the author's desktop workstation:
 ## Strata Benchmarks - require lengthy calibration runs
 
 ~60tk/sec avg in Strata - Flash Next Coder (quite often see over 100tk/sec, but 50 is usually the floor)
+
 ~15tk/sec avg in Strata - Flash Next Unsloth Q4_XL (token speed varies a lot)
 
 ## Credits
