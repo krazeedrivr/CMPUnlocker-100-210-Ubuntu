@@ -96,6 +96,11 @@ Validated on the author's desktop workstation:
 
 **V1.3 (Dec 1, 2026):** the V1.2 chain retry alone was not enough on a fresh boot. Root cause of the recurring boot failure: the initial `modprobe -a` chain (core → modeset → nvidia_drm registering each GPU **serially**; a headless CMP holds `nvidia_drm` in `in processing` state ~20 s probing displays) runs concurrently with the tensor unit, and `rmmod` is EBUSY for the entire window — with or without fd holders. The tensor script now **waits for quiescence first** (every `nvidia*`/`nouveau` module in `/proc/modules` `Live` or absent, ≤90 s), then runs the chain retry; a one-line `/proc/modules` state dump is logged on failure for forensics. Expected tensor script sha256 after install: `943b2f34…`; `cmp100-pcie-gen2` remains byte-unchanged (`daf74d07…`). **Boot-verified on the validated machine (2026-12-01 18:21Z): tensor + Gen2 PASS, HBM-877 verified at 877 MHz on both CMPs, desktop healthy.**
 
+## Strata Benchmarks - require lengthy calibration runs
+
+~60tk/sec avg in Strata - Flash Next Coder (quite often see over 100tk/sec, but 50 is usually the floor)
+~15tk/sec avg in Strata - Flash Next Unsloth Q4_XL (token speed varies a lot)
+
 ## Credits
 
 - **Hermes Agent - Qwen 3.8 Flash Next Coder** — this consolidated release: one-shot idempotent installer, quick-install bootstrap, and the Ubuntu 26.04 desktop boot-chain fixes above (tensor/logind/GDM module handoff)
