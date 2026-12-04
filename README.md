@@ -100,7 +100,7 @@ Validated on the author's desktop workstation:
 
 ~60tk/sec avg in Strata - Flash Next Coder (quite often see over 100tk/sec, but 50 is usually the floor)
 
-~15tk/sec avg in Strata - Flash Next Unsloth Q4_XL (token speed varies a lot)
+~15tk/sec avg in Strata - Flash Next Unsloth Q4_XL (token speed varies a lot based on use case and loaded experts)
 
 ## Credits
 
