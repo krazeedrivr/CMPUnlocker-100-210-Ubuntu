@@ -94,8 +94,6 @@ Validated on the author's desktop workstation:
 - **Warm reboot (from desktop)**: same chain PASS; the KMS/DRM restore in pcie-gen2's cleanup ran automatically before GDM started — first warm-reboot success of that patch
 - multiple idempotent installer runs (re-runs exit 0; deployed scripts byte-stable across runs)
 
-**V1.3 (Dec 1, 2026):** the V1.2 chain retry alone was not enough on a fresh boot. Root cause of the recurring boot failure: the initial `modprobe -a` chain (core → modeset → nvidia_drm registering each GPU **serially**; a headless CMP holds `nvidia_drm` in `in processing` state ~20 s probing displays) runs concurrently with the tensor unit, and `rmmod` is EBUSY for the entire window — with or without fd holders. The tensor script now **waits for quiescence first** (every `nvidia*`/`nouveau` module in `/proc/modules` `Live` or absent, ≤90 s), then runs the chain retry; a one-line `/proc/modules` state dump is logged on failure for forensics. Expected tensor script sha256 after install: `943b2f34…`; `cmp100-pcie-gen2` remains byte-unchanged (`daf74d07…`). **Boot-verified on the validated machine (2026-12-01 18:21Z): tensor + Gen2 PASS, HBM-877 verified at 877 MHz on both CMPs, desktop healthy.**
-
 ## Strata Benchmarks - require lengthy calibration runs
 
 ~60tk/sec avg - Flash Next Coder (quite often see over 100tk/sec, but 50 is usually the floor)
