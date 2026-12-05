@@ -299,22 +299,30 @@ driver_stage() {
     say "verifying archive integrity (.run --check)"
     "$run_file" --check || die "NVIDIA .run failed its integrity check — delete ${run_file} and re-run"
 
-    # Unload loaded NVIDIA modules so the installer doesn't trip over them.
-    # nvidia_uvm MUST be in this list: Ubuntu's boot-loaded stack includes it, and
-    # a stale uvm is what trips nvidia-installer's loaded-module sanity prompt below.
+    # Fully unload loaded NVIDIA modules before the .run: the 580-era nvidia-installer
+    # has NO force/skip-busy option, and a loaded nvidia_uvm under --silent resolves
+    # its sanity prompt to ABORT, which (observed 2026-12-04) leaves the machine with
+    # NO driver at all — apt packages already removed, .run refused, black desktop.
+    # While a desktop session is up, X pins the modules, so stop the GPU clients first
+    # (same contract as the boot scripts). Reboot re-raises the greeter; the driver
+    # swap needs a reboot anyway (DRIVER_REBOOT_NEEDED is set).
     local m
     for m in nvidia_uvm nvidia_drm nvidia_modeset nvidia; do modprobe -r "$m" 2>/dev/null || true; done
+    if grep -qE '^nvidia' /proc/modules; then
+        say "stopping GPU clients holding the old driver in memory"
+        systemctl stop gdm.service 2>/dev/null || true
+        fuser -k /dev/nvidia* 2>/dev/null || true
+        sleep 3
+        for m in nvidia_uvm nvidia_drm nvidia_modeset nvidia; do modprobe -r "$m" 2>/dev/null || true; done
+    fi
 
     say "installing driver (silent, proprietary kernel module)"
     # --silent implies --ui=none --no-questions (accepts license + overwrite defaults);
     # -M proprietary selects the proprietary kernel module (Brazzo's unlock targets it —
     # NVIDIA docs note Volta is not supported by the open kernel-module flavor);
-    # --disable-nouveau aliases nouveau off; --no-x-check lets it proceed even if an X server is running.
-    # --skip-busy-checks: while a desktop session is up, uvm/drm/modeset cannot be
-    # unloaded no matter what we try, and nvidia-installer's loaded-module sanity
-    # prompt defaults to ABORT in silent mode (observed 2026-12-04: apt driver
-    # removed, .run refused, machine left with no driver). Force the YES answer.
-    "$run_file" --silent -M proprietary --disable-nouveau --no-x-check --skip-busy-checks \
+    # --disable-nouveau aliases nouveau off; --no-x-check lets it proceed even if an
+    # X server is running (we stopped the GPU clients above for the module sanity).
+    "$run_file" --silent -M proprietary --disable-nouveau --no-x-check \
         || die "NVIDIA .run installer failed — see /var/log/nvidia-installer.log"
     rm -f "$run_file"
 
