@@ -32,6 +32,12 @@ curl -fsSL https://raw.githubusercontent.com/krazeedrivr/CMPUnlocker-100-210-Ubu
 
 This installs the tensor unlock plus the PCIe Gen2 retrain helper — the validated configuration on this card.
 
+```bash
+curl -fsSL https://raw.githubusercontent.com/krazeedrivr/CMPUnlocker-100-210-Ubuntu/main/install.sh | sudo bash -s -- --pcie-gen2--monitoring --hbm877
+```
+
+This installs the tensor unlock, PCIe Gen2 retrain helper, and the HBM overclock.
+
 ## Usage (local run)
 
 Clone this repo and run the installer from it:
