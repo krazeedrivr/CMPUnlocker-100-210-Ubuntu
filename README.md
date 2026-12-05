@@ -24,19 +24,19 @@ the branch that works on GV100. Verified working on Ubuntu 26.04
 
 ## Quick install
 
-One-liner for a fresh Ubuntu 26.04 workstation (runs under sudo; downloads Brazzo's upstream repo tarball directly from GitHub and runs every stage):
+One-liner for a fresh Ubuntu 26.04 workstation (runs under sudo; downloads Brazzo's upstream repo tarball directly from GitHub and runs every stage).
 
+This installs the tensor unlock plus the PCIe Gen2 retrain helper — the validated configuration on this card:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/krazeedrivr/CMPUnlocker-100-210-Ubuntu/main/install.sh | sudo bash -s -- --pcie-gen2
 ```
 
-This installs the tensor unlock plus the PCIe Gen2 retrain helper — the validated configuration on this card.
-
+This installs the tensor unlock, PCIe Gen2 retrain helper, and the HBM overclock.  Overclocking not guaranteed.  Enable on your own risk:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/krazeedrivr/CMPUnlocker-100-210-Ubuntu/main/install.sh | sudo bash -s -- --pcie-gen2--monitoring --hbm877
 ```
 
-This installs the tensor unlock, PCIe Gen2 retrain helper, and the HBM overclock.
+
 
 ## Usage (local run)
 
