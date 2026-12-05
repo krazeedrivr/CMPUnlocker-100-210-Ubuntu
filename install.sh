@@ -300,15 +300,21 @@ driver_stage() {
     "$run_file" --check || die "NVIDIA .run failed its integrity check — delete ${run_file} and re-run"
 
     # Unload loaded NVIDIA modules so the installer doesn't trip over them.
+    # nvidia_uvm MUST be in this list: Ubuntu's boot-loaded stack includes it, and
+    # a stale uvm is what trips nvidia-installer's loaded-module sanity prompt below.
     local m
-    for m in nvidia_drm nvidia_modeset nvidia; do modprobe -r "$m" 2>/dev/null || true; done
+    for m in nvidia_uvm nvidia_drm nvidia_modeset nvidia; do modprobe -r "$m" 2>/dev/null || true; done
 
     say "installing driver (silent, proprietary kernel module)"
     # --silent implies --ui=none --no-questions (accepts license + overwrite defaults);
     # -M proprietary selects the proprietary kernel module (Brazzo's unlock targets it —
     # NVIDIA docs note Volta is not supported by the open kernel-module flavor);
     # --disable-nouveau aliases nouveau off; --no-x-check lets it proceed even if an X server is running.
-    "$run_file" --silent -M proprietary --disable-nouveau --no-x-check \
+    # --skip-busy-checks: while a desktop session is up, uvm/drm/modeset cannot be
+    # unloaded no matter what we try, and nvidia-installer's loaded-module sanity
+    # prompt defaults to ABORT in silent mode (observed 2026-12-04: apt driver
+    # removed, .run refused, machine left with no driver). Force the YES answer.
+    "$run_file" --silent -M proprietary --disable-nouveau --no-x-check --skip-busy-checks \
         || die "NVIDIA .run installer failed — see /var/log/nvidia-installer.log"
     rm -f "$run_file"
 
